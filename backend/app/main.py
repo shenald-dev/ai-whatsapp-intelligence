@@ -16,7 +16,7 @@ from .db.database import engine, get_db, sanitize_error_msg
 from .db import models
 from .db.chroma import get_collection_stats
 from .api.schemas import MessageIngest
-from .api.endpoints import router as dashboard_router
+from .api.endpoints import router as dashboard_router, invalidate_group_caches
 from .api.stream import event_bus
 from .workers.celery_config import celery_app
 from .api.auth import get_api_key
@@ -168,6 +168,8 @@ async def ingest_message(
     if not inserted_id:
         return {"status": "success", "message_id": payload.message_id, "detail": "Already ingested"}
 
+    invalidate_group_caches(payload.group_id)
+
     # Immediate incident detection for instant real-time alerting
     if hasattr(ai_engine, "detect_incident_alert_sync"):
         incident = ai_engine.detect_incident_alert_sync(payload.content, sender_name=payload.sender_name)
@@ -201,7 +203,8 @@ async def ingest_message(
                     }
                 )
             except Exception as alert_err:
-                logging.warning(f"Non-critical error logging alert: {alert_err}")
+                await db.rollback()
+                logging.warning(f"Non-critical error logging alert: {sanitize_error_msg(str(alert_err))}")
         
     # Trigger a Celery task to run AI enrichment asynchronously
     background_tasks.add_task(celery_app.send_task, "enrich_message", args=[inserted_id])

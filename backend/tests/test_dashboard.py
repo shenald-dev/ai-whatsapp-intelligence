@@ -256,3 +256,66 @@ def test_schema_string_bounds():
             open_questions=[],
             sentiment_breakdown={}
         )
+
+
+def test_get_group_stats_includes_tasks_and_alerts_and_invalidation():
+    from app.api.endpoints import briefing_cache, invalidate_group_caches
+
+    client = TestClient(app)
+    mock_db = AsyncMock()
+
+    mock_row = MagicMock()
+    mock_row.total = 12
+    mock_row.analyzed = 10
+    mock_row.positive = 6
+    mock_row.negative = 2
+    mock_row.neutral = 2
+    mock_row.tasks = 4
+    mock_row.decisions = 2
+    mock_row.tasks_pending = 3
+    mock_row.tasks_completed = 5
+    mock_row.active_alerts = 1
+
+    mock_execute_result = MagicMock()
+    mock_execute_result.first.return_value = mock_row
+    mock_db.execute.return_value = mock_execute_result
+
+    app.dependency_overrides[get_db] = lambda: mock_db
+    app.dependency_overrides[get_api_key] = lambda: "valid-key"
+
+    response = client.get("/api/v1/dashboard/groups/grp_inv/stats")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["tasks_pending"] == 3
+    assert data["tasks_completed"] == 5
+    assert data["active_alerts"] == 1
+
+    briefing_cache.put("briefing_grp_inv_24", {"cached": True})
+    assert stats_cache.get("stats_grp_inv") is not None
+    invalidate_group_caches("grp_inv")
+    assert stats_cache.get("stats_grp_inv") is None
+    assert briefing_cache.get("briefing_grp_inv_24") is None
+
+
+def test_remaining_schema_bounds():
+    from pydantic import ValidationError
+    from app.api.schemas import SemanticSearchRequest, AskAIRequest, TaskItemCreate, TaskItemUpdate
+
+    too_long_256 = "a" * 256
+    too_long_65 = "a" * 65
+    too_long_10001 = "a" * 10001
+
+    with pytest.raises(ValidationError):
+        SemanticSearchRequest(query="test", group_id=too_long_256)
+    with pytest.raises(ValidationError):
+        SemanticSearchRequest(query="test", sentiment=too_long_65)
+    with pytest.raises(ValidationError):
+        AskAIRequest(question="valid question?", group_id=too_long_256)
+    with pytest.raises(ValidationError):
+        TaskItemCreate(group_id="g1", title="task", assignee=too_long_256)
+    with pytest.raises(ValidationError):
+        TaskItemCreate(group_id="g1", title="task", description=too_long_10001)
+    with pytest.raises(ValidationError):
+        TaskItemUpdate(title="")
+    with pytest.raises(ValidationError):
+        TaskItemUpdate(assignee=too_long_256)

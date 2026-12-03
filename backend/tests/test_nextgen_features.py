@@ -277,3 +277,33 @@ def test_stream_sse_endpoint():
         assert response.status_code == 200
         assert "text/event-stream" in response.headers.get("content-type", "")
         assert "event: connected" in response.text
+
+
+def test_generate_briefing_handles_none_sentiment_and_content():
+    from app.ai.engine import ai_engine
+
+    res = ai_engine.generate_briefing_sync(
+        "Test Group",
+        [{"id": "m1", "content": None, "sentiment": None, "classification": None}]
+    )
+    assert None not in res["sentiment_summary"]
+    assert res["sentiment_summary"]["neutral"] == 1
+
+
+@patch('app.api.endpoints.search_message_embeddings', return_value=[])
+def test_ask_ai_applies_time_window_hours(_mock_vector_search):
+    client = TestClient(app)
+    mock_db = AsyncMock()
+    mock_exec = MagicMock()
+    mock_exec.all.return_value = []
+    mock_db.execute.return_value = mock_exec
+
+    app.dependency_overrides[get_db] = lambda: mock_db
+    app.dependency_overrides[get_api_key] = lambda: "valid-key"
+
+    response = client.post(
+        "/api/v1/dashboard/ask",
+        json={"question": "Any recent outages?", "group_id": "g1", "time_window_hours": 24}
+    )
+    assert response.status_code == 200
+    assert mock_db.execute.called

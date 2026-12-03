@@ -26,11 +26,11 @@ class MessageResponse(BaseModel):
 
 class SemanticSearchRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=1000, description="Natural language search query")
-    group_id: Optional[str] = Field(None, description="Filter results to a specific WhatsApp group")
+    group_id: Optional[str] = Field(None, max_length=255, description="Filter results to a specific WhatsApp group")
     limit: int = Field(10, ge=1, le=50, description="Maximum number of semantic results")
     min_similarity: float = Field(0.0, ge=0.0, le=1.0, description="Minimum cosine similarity threshold")
-    classification: Optional[str] = Field(None, description="Filter by classification (task, decision, question, etc.)")
-    sentiment: Optional[str] = Field(None, description="Filter by sentiment (positive, neutral, negative)")
+    classification: Optional[str] = Field(None, max_length=64, description="Filter by classification (task, decision, question, etc.)")
+    sentiment: Optional[str] = Field(None, max_length=64, description="Filter by sentiment (positive, neutral, negative)")
 
 class SearchResultItem(BaseModel):
     message_id: str
@@ -51,7 +51,7 @@ class SemanticSearchResponse(BaseModel):
 
 class AskAIRequest(BaseModel):
     question: str = Field(..., min_length=2, max_length=2000, description="Natural language inquiry over group history")
-    group_id: Optional[str] = Field(None, description="Target group ID (optional)")
+    group_id: Optional[str] = Field(None, max_length=255, description="Target group ID (optional)")
     time_window_hours: Optional[int] = Field(None, ge=1, le=720, description="Lookback window in hours (up to 30 days)")
 
 class CitationItem(BaseModel):
@@ -102,15 +102,15 @@ class ExecutiveBriefingResponse(BaseModel):
 class TaskItemCreate(BaseModel):
     group_id: str = Field(..., max_length=255)
     title: str = Field(..., min_length=1, max_length=1000)
-    description: Optional[str] = None
-    assignee: Optional[str] = None
+    description: Optional[str] = Field(None, max_length=10000)
+    assignee: Optional[str] = Field(None, max_length=255)
     urgency: str = Field("medium", pattern="^(high|medium|low)$")
     status: str = Field("todo", pattern="^(todo|in_progress|done|dismissed)$")
 
 class TaskItemUpdate(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
-    assignee: Optional[str] = None
+    title: Optional[str] = Field(None, min_length=1, max_length=1000)
+    description: Optional[str] = Field(None, max_length=10000)
+    assignee: Optional[str] = Field(None, max_length=255)
     urgency: Optional[str] = Field(None, pattern="^(high|medium|low)$")
     status: Optional[str] = Field(None, pattern="^(todo|in_progress|done|dismissed)$")
 

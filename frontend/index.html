@@ -352,7 +352,7 @@
               ? 'bg-brand-600/20 text-brand-400 border border-brand-500/30 shadow'
               : 'text-slate-300 hover:bg-slate-800'
           }`;
-          btn.innerHTML = `<span class="truncate">${g.name}</span><i class="fa-solid fa-chevron-right text-[10px] text-slate-600"></i>`;
+          btn.innerHTML = `<span class="truncate">${escapeHtml(g.name)}</span><i class="fa-solid fa-chevron-right text-[10px] text-slate-600"></i>`;
           btn.onclick = () => selectGroup(g.id, g.name);
           container.appendChild(btn);
         });
@@ -484,10 +484,10 @@
         <div class="flex items-center justify-between">
           ${urgencyBadge}
           <div class="space-x-1">
-            ${t.status !== 'todo' ? `<button onclick="updateTaskStatus('${t.id}', 'todo')" title="Move to Todo" class="text-slate-500 hover:text-slate-300"><i class="fa-solid fa-arrow-left"></i></button>` : ''}
-            ${t.status !== 'in_progress' ? `<button onclick="updateTaskStatus('${t.id}', 'in_progress')" title="Start Progress" class="text-amber-500 hover:text-amber-400"><i class="fa-solid fa-play text-[10px]"></i></button>` : ''}
-            ${t.status !== 'done' ? `<button onclick="updateTaskStatus('${t.id}', 'done')" title="Mark Done" class="text-emerald-500 hover:text-emerald-400"><i class="fa-solid fa-check"></i></button>` : ''}
-            <button onclick="deleteTask('${t.id}')" title="Delete Task" class="text-slate-600 hover:text-red-400 ml-1"><i class="fa-solid fa-trash"></i></button>
+            ${t.status !== 'todo' ? `<button type="button" data-task-status="todo" title="Move to Todo" class="text-slate-500 hover:text-slate-300"><i class="fa-solid fa-arrow-left"></i></button>` : ''}
+            ${t.status !== 'in_progress' ? `<button type="button" data-task-status="in_progress" title="Start Progress" class="text-amber-500 hover:text-amber-400"><i class="fa-solid fa-play text-[10px]"></i></button>` : ''}
+            ${t.status !== 'done' ? `<button type="button" data-task-status="done" title="Mark Done" class="text-emerald-500 hover:text-emerald-400"><i class="fa-solid fa-check"></i></button>` : ''}
+            <button type="button" data-task-delete="true" title="Delete Task" class="text-slate-600 hover:text-red-400 ml-1"><i class="fa-solid fa-trash"></i></button>
           </div>
         </div>
         <div class="text-slate-200 font-medium">${escapeHtml(t.title)}</div>
@@ -496,6 +496,11 @@
           ${t.due_date ? `<span><i class="fa-regular fa-clock"></i> ${escapeHtml(t.due_date.slice(0,10))}</span>` : ''}
         </div>
       `;
+      card.querySelectorAll('[data-task-status]').forEach(btn => {
+        btn.addEventListener('click', () => updateTaskStatus(t.id, btn.dataset.taskStatus));
+      });
+      const delBtn = card.querySelector('[data-task-delete]');
+      if (delBtn) delBtn.addEventListener('click', () => deleteTask(t.id));
       return card;
     }
 
@@ -599,13 +604,13 @@
           <div class="flex items-center space-x-2">
             <span class="px-2 py-0.5 rounded-full font-mono font-bold uppercase ${
               isCritical ? 'bg-red-500/20 text-red-400 border border-red-500/40' : 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
-            }">${a.severity}</span>
+            }">${escapeHtml(a.severity)}</span>
             <span class="text-slate-400 font-mono">${escapeHtml(a.alert_type)}</span>
           </div>
           <div class="space-x-1">
             ${a.status !== 'resolved' ? `
-              <button onclick="updateAlertStatus('${a.id}', 'acknowledged')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">Acknowledge</button>
-              <button onclick="updateAlertStatus('${a.id}', 'resolved')" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Resolve</button>
+              <button type="button" data-alert-status="acknowledged" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">Acknowledge</button>
+              <button type="button" data-alert-status="resolved" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Resolve</button>
             ` : '<span class="text-emerald-400 font-semibold"><i class="fa-solid fa-check"></i> Resolved</span>'}
           </div>
         </div>
@@ -613,6 +618,9 @@
         <p class="text-slate-300 leading-relaxed">${escapeHtml(a.description)}</p>
         <div class="text-[11px] text-slate-500">${a.created_at ? new Date(a.created_at).toLocaleString() : ''}</div>
       `;
+      card.querySelectorAll('[data-alert-status]').forEach(btn => {
+        btn.addEventListener('click', () => updateAlertStatus(a.id, btn.dataset.alertStatus));
+      });
       return card;
     }
 
@@ -749,7 +757,7 @@
               <div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-3">
                 <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400"><i class="fa-solid fa-list-check"></i> Action Items</h3>
                 <ul class="space-y-2 text-xs text-slate-300">
-                  ${b.action_items.length ? b.action_items.map(a => `<li class="p-2 rounded bg-slate-800/50">&bull; ${escapeHtml(a.task)} <span class="text-amber-400/80 font-semibold">[${a.urgency}]</span></li>`).join('') : '<li class="text-slate-500 italic">No open tasks detected.</li>'}
+                  ${b.action_items.length ? b.action_items.map(a => `<li class="p-2 rounded bg-slate-800/50">&bull; ${escapeHtml(a.task)} <span class="text-amber-400/80 font-semibold">[${escapeHtml(a.urgency)}]</span></li>`).join('') : '<li class="text-slate-500 italic">No open tasks detected.</li>'}
                 </ul>
               </div>
             </div>
@@ -763,8 +771,24 @@
     async function exportReport(format) {
       if (!selectedGroupId) return;
       const hours = document.getElementById('briefing-hours').value;
-      const url = `${API_BASE}/api/v1/dashboard/groups/${selectedGroupId}/export?format=${format}&hours=${hours}`;
-      window.open(url, '_blank');
+      const url = `${API_BASE}/api/v1/dashboard/groups/${encodeURIComponent(selectedGroupId)}/export?format=${encodeURIComponent(format)}&hours=${encodeURIComponent(hours)}`;
+      try {
+        const res = await fetch(url, { headers: getHeaders() });
+        if (!res.ok) throw new Error(`Export failed (${res.status})`);
+        const blob = await res.blob();
+        const ext = format === 'markdown' ? 'md' : format;
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = `briefing-${selectedGroupId}.${ext}`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(objectUrl);
+      } catch (e) {
+        console.error('Error exporting report:', e);
+        alert(`Failed to export report: ${e.message}`);
+      }
     }
 
     // --- Server-Sent Events (SSE) Real-Time Stream ---

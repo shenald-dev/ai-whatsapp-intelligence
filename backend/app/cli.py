@@ -1,4 +1,5 @@
 import argparse
+import os
 import sys
 import json
 import time
@@ -7,6 +8,9 @@ import uuid
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone, timedelta
+from dotenv import load_dotenv
+
+load_dotenv()
 
 # Ensure UTF-8 output encoding if supported by environment
 if hasattr(sys.stdout, "reconfigure"):
@@ -116,43 +120,43 @@ def run_tasks(args):
     session = SessionLocal()
     group_id = args.group or "dev_core"
 
-    # Complete task if flag provided
-    if getattr(args, "complete", None):
-        t = session.get(ActionItem, args.complete)
-        if t:
-            t.status = "done"
-            t.completed_at = datetime.now(timezone.utc)
+    try:
+        # Complete task if flag provided
+        if getattr(args, "complete", None):
+            t = session.get(ActionItem, args.complete)
+            if t:
+                t.status = "done"
+                t.completed_at = datetime.now(timezone.utc)
+                session.commit()
+                print(f" [DONE] Marked action item '{t.title}' as completed.")
+            else:
+                print(f" [!] Task '{args.complete}' not found.")
+            return
+
+        # Add task if flag provided
+        if getattr(args, "add", None):
+            new_task = ActionItem(
+                id=str(uuid.uuid4()),
+                group_id=group_id,
+                title=args.add,
+                assignee=getattr(args, "assignee", None) or "Unassigned",
+                urgency=getattr(args, "urgency", "medium") or "medium",
+                status="todo",
+                created_at=datetime.now(timezone.utc)
+            )
+            session.add(new_task)
             session.commit()
-            print(f" [DONE] Marked action item '{t.title}' as completed.")
-        else:
-            print(f" [!] Task '{args.complete}' not found.")
+            print(f" [CREATED] New action item '{args.add}' for group '{group_id}'.")
+            return
+
+        stmt = select(ActionItem).where(ActionItem.group_id == group_id)
+        if getattr(args, "status", None):
+            stmt = stmt.where(ActionItem.status == args.status)
+        stmt = stmt.order_by(ActionItem.created_at.desc())
+
+        tasks = session.execute(stmt).scalars().all()
+    finally:
         session.close()
-        return
-
-    # Add task if flag provided
-    if getattr(args, "add", None):
-        new_task = ActionItem(
-            id=str(uuid.uuid4()),
-            group_id=group_id,
-            title=args.add,
-            assignee=getattr(args, "assignee", None) or "Unassigned",
-            urgency=getattr(args, "urgency", "medium") or "medium",
-            status="todo",
-            created_at=datetime.now(timezone.utc)
-        )
-        session.add(new_task)
-        session.commit()
-        print(f" [CREATED] New action item '{args.add}' for group '{group_id}'.")
-        session.close()
-        return
-
-    stmt = select(ActionItem).where(ActionItem.group_id == group_id)
-    if getattr(args, "status", None):
-        stmt = stmt.where(ActionItem.status == args.status)
-    stmt = stmt.order_by(ActionItem.created_at.desc())
-
-    tasks = session.execute(stmt).scalars().all()
-    session.close()
 
     print("=" * 75)
     print(f" ACTION ITEMS / KANBAN BOARD: {group_id} (Total: {len(tasks)})")
@@ -179,25 +183,26 @@ def run_alerts(args):
     session = SessionLocal()
     group_id = args.group or "dev_core"
 
-    if getattr(args, "resolve", None):
-        a = session.get(Alert, args.resolve)
-        if a:
-            a.status = "resolved"
-            a.resolved_at = datetime.now(timezone.utc)
-            session.commit()
-            print(f" [RESOLVED] Alert '{a.title}' marked as resolved.")
-        else:
-            print(f" [!] Alert '{args.resolve}' not found.")
+    try:
+        if getattr(args, "resolve", None):
+            a = session.get(Alert, args.resolve)
+            if a:
+                a.status = "resolved"
+                a.resolved_at = datetime.now(timezone.utc)
+                session.commit()
+                print(f" [RESOLVED] Alert '{a.title}' marked as resolved.")
+            else:
+                print(f" [!] Alert '{args.resolve}' not found.")
+            return
+
+        stmt = select(Alert).where(Alert.group_id == group_id)
+        if getattr(args, "status", None):
+            stmt = stmt.where(Alert.status == args.status)
+        stmt = stmt.order_by(Alert.created_at.desc())
+
+        alerts = session.execute(stmt).scalars().all()
+    finally:
         session.close()
-        return
-
-    stmt = select(Alert).where(Alert.group_id == group_id)
-    if getattr(args, "status", None):
-        stmt = stmt.where(Alert.status == args.status)
-    stmt = stmt.order_by(Alert.created_at.desc())
-
-    alerts = session.execute(stmt).scalars().all()
-    session.close()
 
     print("=" * 75)
     print(f" INCIDENT ALERTS LOG: {group_id} (Total: {len(alerts)})")
@@ -221,7 +226,7 @@ def run_simulate(args):
     group_id = args.group or "dev_core"
     group_name = args.group_name or "Engineering Core"
     url = args.url or "http://localhost:8000/api/v1/ingest"
-    api_key = args.api_key or "default_secret_key"
+    api_key = args.api_key or os.getenv("API_KEY") or "default_secret_key"
     scenario = getattr(args, "scenario", "normal") or "normal"
 
     senders = [
@@ -292,11 +297,12 @@ def run_simulate(args):
         )
 
         try:
-            with urllib.request.urlopen(req):
+            with urllib.request.urlopen(req, timeout=10):
                 print(f"  [SENT] ({i+1}/{count}): [{user_name}] {content[:48]}...")
         except urllib.error.URLError as e:
             # Fallback to direct DB injection if API server is not running
             print(f"  [NOTE] Webhook offline ({e.reason}). Ingesting directly into database...")
+            session = None
             try:
                 from app.workers.tasks import SessionLocal, process_message
                 from app.db.models import Message, Group, User
@@ -318,9 +324,13 @@ def run_simulate(args):
                 session.commit()
                 process_message(payload["message_id"])
                 print(f"  [SAVED & ENRICHED] {payload['message_id']}")
-                session.close()
             except Exception as direct_err:
+                if session is not None:
+                    session.rollback()
                 print(f"  [ERROR] Failed direct ingestion: {direct_err}")
+            finally:
+                if session is not None:
+                    session.close()
 
         if args.delay:
             time.sleep(args.delay)
@@ -338,21 +348,22 @@ def run_briefing(args):
     group_id = args.group or "dev_core"
     hours = args.hours or 72
 
-    group = session.get(Group, group_id)
-    if not group:
-        print(f"Group '{group_id}' not found in database.")
-        session.close()
-        return
+    try:
+        group = session.get(Group, group_id)
+        if not group:
+            print(f"Group '{group_id}' not found in database.")
+            return
 
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
-    stmt = (
-        select(Message, User.name.label("user_name"))
-        .outerjoin(User, Message.sender_id == User.id)
-        .where(Message.group_id == group_id)
-        .where(Message.timestamp >= cutoff)
-    )
-    rows = session.execute(stmt).all()
-    session.close()
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+        stmt = (
+            select(Message, User.name.label("user_name"))
+            .outerjoin(User, Message.sender_id == User.id)
+            .where(Message.group_id == group_id)
+            .where(Message.timestamp >= cutoff)
+        )
+        rows = session.execute(stmt).all()
+    finally:
+        session.close()
 
     msgs = []
     for r in rows:
@@ -418,7 +429,7 @@ def main():
     sim_parser.add_argument("--group", type=str, default="dev_core", help="Target group ID")
     sim_parser.add_argument("--group-name", type=str, default="Engineering Core", help="Target group display name")
     sim_parser.add_argument("--url", type=str, default="http://localhost:8000/api/v1/ingest", help="Ingestion webhook URL")
-    sim_parser.add_argument("--api-key", type=str, default="default_secret_key", help="API Key for authentication")
+    sim_parser.add_argument("--api-key", type=str, default=None, help="API Key for authentication (defaults to API_KEY env var)")
     sim_parser.add_argument("--delay", type=float, default=0.2, help="Delay in seconds between simulated messages")
 
     # search

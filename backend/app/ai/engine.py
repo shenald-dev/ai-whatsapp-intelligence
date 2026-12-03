@@ -113,7 +113,7 @@ class AIEngine:
 
     def analyze_message_sync(self, content: str) -> dict:
         """Runs the message through the LLM to extract metadata (synchronous)."""
-        if not content.strip() or len(content) < 5:
+        if not content or not content.strip() or len(content) < 5:
             return {"sentiment": "neutral", "classification": "other"}
 
         if not self.llm:
@@ -152,7 +152,7 @@ class AIEngine:
         Extracts structured action items from a message.
         Returns a list of dicts: {'title': str, 'assignee': str, 'urgency': str, 'due_date_str': Optional[str]}
         """
-        if not content.strip() or len(content) < 8:
+        if not content or not content.strip() or len(content) < 8:
             return []
 
         content_lower = content.lower()
@@ -196,7 +196,7 @@ class AIEngine:
         Detects outages, severe security issues, or critical production emergencies.
         Returns None if normal message, or a dict with alert fields.
         """
-        if not content.strip():
+        if not content or not content.strip():
             return None
 
         content_lower = content.lower()
@@ -317,11 +317,11 @@ class AIEngine:
         questions = []
 
         for m in messages:
-            sent = m.get("sentiment", "neutral")
+            sent = m.get("sentiment") or "neutral"
             sentiments[sent] = sentiments.get(sent, 0) + 1
             cls_type = m.get("classification")
             sender = m.get("sender_name") or m.get("sender_id") or "Unknown"
-            content = m.get("content", "")
+            content = m.get("content") or ""
             msg_id = m.get("id") or m.get("message_id")
 
             if cls_type == "decision" or any(w in content.lower() for w in ["decided", "agreed", "finalized", "approved"]):

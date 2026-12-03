@@ -84,21 +84,25 @@ def process_message(message_id: str):
                 )
                 session.add(task_item)
 
-        # Detect critical incident alerts if engine supports it
+        # Detect critical incident alerts if engine supports it (skip if already created during ingest)
         if hasattr(ai_engine, "detect_incident_alert_sync"):
-            incident = ai_engine.detect_incident_alert_sync(content, sender_name=sender_name)
-            if incident:
-                alert_item = Alert(
-                    id=str(uuid.uuid4()),
-                    group_id=group_id,
-                    source_message_id=message_id,
-                    severity=incident["severity"],
-                    alert_type=incident["alert_type"],
-                    title=incident["title"],
-                    description=incident["description"],
-                    status="active"
-                )
-                session.add(alert_item)
+            existing_alert = session.execute(
+                select(Alert.id).where(Alert.source_message_id == message_id).limit(1)
+            ).first()
+            if not existing_alert:
+                incident = ai_engine.detect_incident_alert_sync(content, sender_name=sender_name)
+                if incident:
+                    alert_item = Alert(
+                        id=str(uuid.uuid4()),
+                        group_id=group_id,
+                        source_message_id=message_id,
+                        severity=incident["severity"],
+                        alert_type=incident["alert_type"],
+                        title=incident["title"],
+                        description=incident["description"],
+                        status="active"
+                    )
+                    session.add(alert_item)
         
         # Store message in ChromaDB for semantic search BEFORE committing DB.
         metadata = {

@@ -43,6 +43,8 @@ def db_session():
 
     yield session
 
+    session.query(models.Alert).delete()
+    session.query(models.ActionItem).delete()
     session.query(models.Message).delete()
     session.query(models.User).delete()
     session.query(models.Group).delete()
@@ -74,3 +76,43 @@ def test_process_message_update_orm_sync(db_session, monkeypatch):
     assert msg_before.is_analyzed is True
     assert msg_before.sentiment == "positive"
     assert msg_before.classification == "discussion"
+
+
+def test_process_message_skips_duplicate_alert(db_session, monkeypatch):
+    existing_alert = models.Alert(
+        id="alert_existing_1",
+        group_id="test_group_1",
+        source_message_id="test_msg_1",
+        severity="critical",
+        alert_type="outage",
+        title="Existing Alert",
+        description="Already recorded during ingest",
+        status="active"
+    )
+    db_session.add(existing_alert)
+    db_session.commit()
+
+    class MockIncidentAIEngine:
+        def analyze_message_sync(self, content):
+            return {"sentiment": "negative", "classification": "announcement"}
+
+        def extract_action_items_sync(self, content, sender_name="Team Member"):
+            return []
+
+        def detect_incident_alert_sync(self, content, sender_name="Team Member"):
+            return {
+                "severity": "critical",
+                "alert_type": "outage",
+                "title": "Duplicate Alert",
+                "description": content
+            }
+
+    monkeypatch.setattr("app.workers.tasks.ai_engine", MockIncidentAIEngine())
+    monkeypatch.setattr("app.workers.tasks.store_message_embedding", lambda *args, **kwargs: None)
+
+    res = process_message("test_msg_1")
+    assert res["status"] == "success"
+
+    alerts = db_session.query(models.Alert).filter(models.Alert.source_message_id == "test_msg_1").all()
+    assert len(alerts) == 1
+    assert alerts[0].id == "alert_existing_1"

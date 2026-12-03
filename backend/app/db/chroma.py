@@ -145,8 +145,10 @@ def search_message_embeddings(
         }
         if where:
             clean_where = {k: v for k, v in where.items() if v is not None}
-            if clean_where:
+            if len(clean_where) == 1 or any(k.startswith("$") for k in clean_where):
                 kwargs["where"] = clean_where
+            elif len(clean_where) > 1:
+                kwargs["where"] = {"$and": [{k: v} for k, v in clean_where.items()]}
 
         results = coll.query(**kwargs)
 
@@ -158,12 +160,13 @@ def search_message_embeddings(
             dists = results["distances"][0] if results.get("distances") else [0.0] * len(ids)
 
             for msg_id, doc, meta, dist in zip(ids, docs, metas, dists):
-                sim = max(0.0, min(1.0, 1.0 - float(dist)))
+                distance_val = float(dist) if dist is not None else 0.0
+                sim = max(0.0, min(1.0, 1.0 - distance_val))
                 items.append({
                     "message_id": msg_id,
-                    "content": doc,
-                    "metadata": meta,
-                    "distance": float(dist),
+                    "content": doc or "",
+                    "metadata": meta or {},
+                    "distance": distance_val,
                     "similarity": round(sim, 4)
                 })
 

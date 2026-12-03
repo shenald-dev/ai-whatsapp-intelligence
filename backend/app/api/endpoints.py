@@ -71,8 +71,22 @@ class BoundedTTLCache:
     def clear(self):
         self.cache.clear()
 
+    def delete(self, key: str) -> None:
+        self.cache.pop(key, None)
+
+    def invalidate_prefix(self, prefix: str) -> None:
+        for k in [key for key in self.cache if key.startswith(prefix)]:
+            del self.cache[k]
+
 stats_cache = BoundedTTLCache(capacity=100, ttl=60)
 briefing_cache = BoundedTTLCache(capacity=50, ttl=60)
+
+def invalidate_group_caches(group_id: str) -> None:
+    """Invalidates cached stats and briefings for a group after mutations."""
+    if not group_id:
+        return
+    stats_cache.delete(f"stats_{group_id}")
+    briefing_cache.invalidate_prefix(f"briefing_{group_id}_")
 
 # --- Core Group & Message Endpoints ---
 
@@ -105,6 +119,28 @@ async def get_group_stats(group_id: str, db: AsyncSession = Depends(get_db)):
         return cached_stats
 
     try:
+        tasks_pending_subq = (
+            select(func.count())
+            .select_from(models.ActionItem)
+            .where(models.ActionItem.group_id == group_id)
+            .where(models.ActionItem.status.in_(["todo", "in_progress"]))
+            .scalar_subquery()
+        )
+        tasks_completed_subq = (
+            select(func.count())
+            .select_from(models.ActionItem)
+            .where(models.ActionItem.group_id == group_id)
+            .where(models.ActionItem.status == "done")
+            .scalar_subquery()
+        )
+        active_alerts_subq = (
+            select(func.count())
+            .select_from(models.Alert)
+            .where(models.Alert.group_id == group_id)
+            .where(models.Alert.status == "active")
+            .scalar_subquery()
+        )
+
         query = select(
             func.count().label("total"),
             func.count().filter(models.Message.is_analyzed.is_(True)).label("analyzed"),
@@ -113,6 +149,9 @@ async def get_group_stats(group_id: str, db: AsyncSession = Depends(get_db)):
             func.count().filter(models.Message.sentiment == 'neutral').label("neutral"),
             func.count().filter(models.Message.classification == 'task').label("tasks"),
             func.count().filter(models.Message.classification == 'decision').label("decisions"),
+            tasks_pending_subq.label("tasks_pending"),
+            tasks_completed_subq.label("tasks_completed"),
+            active_alerts_subq.label("active_alerts"),
         ).where(models.Message.group_id == group_id)
         
         result = await db.execute(query)
@@ -126,6 +165,10 @@ async def get_group_stats(group_id: str, db: AsyncSession = Depends(get_db)):
         tasks_found = (row.tasks or 0) if row else 0
         decisions_found = (row.decisions or 0) if row else 0
 
+        raw_pending = getattr(row, "tasks_pending", None) if row else None
+        raw_completed = getattr(row, "tasks_completed", None) if row else None
+        raw_alerts = getattr(row, "active_alerts", None) if row else None
+
         response_data = {
             "group_id": group_id,
             "total_messages": total,
@@ -137,9 +180,9 @@ async def get_group_stats(group_id: str, db: AsyncSession = Depends(get_db)):
             },
             "tasks_detected": tasks_found,
             "decisions_detected": decisions_found,
-            "tasks_pending": getattr(row, "tasks_pending", tasks_found),
-            "tasks_completed": getattr(row, "tasks_completed", 0),
-            "active_alerts": getattr(row, "active_alerts", 0)
+            "tasks_pending": raw_pending if isinstance(raw_pending, int) else tasks_found,
+            "tasks_completed": raw_completed if isinstance(raw_completed, int) else 0,
+            "active_alerts": raw_alerts if isinstance(raw_alerts, int) else 0
         }
 
         stats_cache.put(cache_key, response_data)
@@ -263,11 +306,16 @@ async def semantic_search(
 
         # Fallback to database keyword search if semantic search yields no results
         if not results:
+            escaped_query = (
+                payload.query.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
             stmt = (
                 select(models.Message, models.Group.name.label("group_name"), models.User.name.label("user_name"))
                 .outerjoin(models.Group, models.Message.group_id == models.Group.id)
                 .outerjoin(models.User, models.Message.sender_id == models.User.id)
-                .where(models.Message.content.ilike(f"%{payload.query}%"))
+                .where(models.Message.content.ilike(f"%{escaped_query}%", escape="\\"))
             )
             if payload.group_id:
                 stmt = stmt.where(models.Message.group_id == payload.group_id)
@@ -323,6 +371,12 @@ async def ask_intelligence(
             where=where_clause
         )
 
+        cutoff = (
+            datetime.now(timezone.utc) - timedelta(hours=payload.time_window_hours)
+            if payload.time_window_hours is not None
+            else None
+        )
+
         context_messages = []
         if vector_hits:
             hit_ids = [h["message_id"] for h in vector_hits]
@@ -331,6 +385,8 @@ async def ask_intelligence(
                 .outerjoin(models.User, models.Message.sender_id == models.User.id)
                 .where(models.Message.id.in_(hit_ids))
             )
+            if cutoff is not None:
+                stmt = stmt.where(models.Message.timestamp >= cutoff)
             db_res = await db.execute(stmt)
             for row in db_res.all():
                 context_messages.append({
@@ -346,9 +402,10 @@ async def ask_intelligence(
                 select(models.Message, models.User.name.label("user_name"))
                 .outerjoin(models.User, models.Message.sender_id == models.User.id)
                 .where(models.Message.group_id == payload.group_id)
-                .order_by(models.Message.timestamp.desc())
-                .limit(10)
             )
+            if cutoff is not None:
+                recent_stmt = recent_stmt.where(models.Message.timestamp >= cutoff)
+            recent_stmt = recent_stmt.order_by(models.Message.timestamp.desc()).limit(10)
             recent_res = await db.execute(recent_stmt)
             existing_ids = {m["id"] for m in context_messages}
             for row in recent_res.all():
@@ -620,6 +677,7 @@ async def create_group_task(
         db.add(task_item)
         await db.commit()
         await db.refresh(task_item)
+        invalidate_group_caches(group_id)
 
         resp = TaskItemResponse(
             id=task_item.id,
@@ -676,6 +734,7 @@ async def update_task(
 
         await db.commit()
         await db.refresh(task)
+        invalidate_group_caches(task.group_id)
 
         resp = TaskItemResponse(
             id=task.id,
@@ -715,6 +774,7 @@ async def delete_task(task_id: str, db: AsyncSession = Depends(get_db)):
         group_id = task.group_id
         await db.delete(task)
         await db.commit()
+        invalidate_group_caches(group_id)
         await event_bus.publish("task.deleted", {"task_id": task_id, "group_id": group_id})
         return {"status": "success", "task_id": task_id}
     except HTTPException:
@@ -785,6 +845,7 @@ async def update_alert(
 
         await db.commit()
         await db.refresh(alert)
+        invalidate_group_caches(alert.group_id)
 
         resp = AlertResponse(
             id=alert.id,

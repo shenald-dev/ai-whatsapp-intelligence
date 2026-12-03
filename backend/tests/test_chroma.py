@@ -59,3 +59,32 @@ def test_get_collection_stats(mock_client):
     stats = chroma.get_collection_stats()
     assert stats["total_embeddings"] == 42
     assert stats["status"] == "online"
+
+
+@patch('app.db.chroma.chromadb.HttpClient')
+def test_search_message_embeddings_multi_key_where(mock_client):
+    mock_coll = MagicMock()
+    mock_coll.count.return_value = 3
+    mock_coll.query.return_value = {
+        "ids": [["msg-1"]],
+        "documents": [[None]],
+        "metadatas": [[None]],
+        "distances": [[0.2]]
+    }
+    mock_client.return_value.get_or_create_collection.return_value = mock_coll
+
+    results = chroma.search_message_embeddings(
+        "outage",
+        n_results=2,
+        where={"group_id": "grp1", "sentiment": "negative"}
+    )
+
+    mock_coll.query.assert_called_once_with(
+        query_texts=["outage"],
+        n_results=2,
+        where={"$and": [{"group_id": "grp1"}, {"sentiment": "negative"}]}
+    )
+    assert len(results) == 1
+    assert results[0]["content"] == ""
+    assert results[0]["metadata"] == {}
+    assert results[0]["similarity"] == 0.8

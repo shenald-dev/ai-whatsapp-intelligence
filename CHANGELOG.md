@@ -13,6 +13,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Fixed
+- Fix ChromaDB multi-filter `where` clause wrapping (`$and`) and `None` metadata/document normalization in `backend/app/db/chroma.py`.
+- Prevent duplicate `Alert` creation in `backend/app/workers/tasks.py` when an alert was already recorded during `/api/v1/ingest`.
+- Populate `tasks_pending`, `tasks_completed`, and `active_alerts` in `get_group_stats`, invalidate group caches on mutations, honor `time_window_hours` in `/ask`, escape `ILIKE` wildcards in fallback search, and bound remaining Pydantic schema string fields.
+- Guard `None` sentiment/content values in `backend/app/ai/engine.py`, sanitize alert logging errors and roll back failed alert inserts in `backend/app/main.py`, and add HTTP timeouts and `try/finally` DB session cleanup in `backend/app/cli.py`.
+- Escape group names, alert severities, and task urgencies in `frontend/index.html` to prevent stored XSS, replace inline `onclick` handlers with event listeners, and send `X-API-Key` headers when exporting briefing reports.
+- Repair malformed `node_modules/archiver-utils/node_modules/glob` entry in `collector/package-lock.json` and update `minimatch` and `ws` overrides to resolve high-severity NPM advisories.
 - Extract inline styles from `frontend/index.html` into `frontend/style.css` to resolve Vite HTML proxy build failure on paths with spaces.
 
 **[Added]:** Enforce `max_length` bounds on all string fields in Pydantic schemas to prevent unbounded payloads and mitigate memory exhaustion risks.
