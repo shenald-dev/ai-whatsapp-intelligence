@@ -35,6 +35,8 @@ def test_dashboard_ui_html_endpoint():
     assert response.status_code == 200
     assert "AI WhatsApp Intelligence" in response.text
     assert "<!DOCTYPE html>" in response.text
+    assert "new EventSource(" not in response.text
+    assert "headers['X-API-Key'] = apiKey" in response.text
 
 @patch('app.api.endpoints.search_message_embeddings')
 def test_semantic_search_with_vector_hits(mock_vector_search):

@@ -295,7 +295,8 @@
     let selectedGroupName = '';
     let apiKey = localStorage.getItem('awi_api_key') || '';
     let currentTab = 'feed';
-    let sseSource = null;
+    let sseAbortController = null;
+    let sseReconnectTimer = null;
 
     if (apiKey) document.getElementById('api-key-input').value = apiKey;
 
@@ -304,6 +305,7 @@
       localStorage.setItem('awi_api_key', apiKey);
       alert('API Key saved successfully!');
       loadGroups();
+      connectSSE();
     }
 
     function getHeaders() {
@@ -792,48 +794,101 @@
     }
 
     // --- Server-Sent Events (SSE) Real-Time Stream ---
-    function connectSSE() {
-      if (sseSource) sseSource.close();
-      const dot = document.getElementById('sse-dot');
-      const text = document.getElementById('sse-text');
-
-      sseSource = new EventSource(`${API_BASE}/api/v1/dashboard/stream`);
-
-      sseSource.onopen = () => {
-        dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
-        text.innerText = 'Live Stream Connected';
-      };
-
-      sseSource.addEventListener('message.ingested', e => {
+    function handleSseEvent(eventType, rawData) {
+      if (eventType === 'message.ingested') {
         try {
-          const payload = JSON.parse(e.data);
+          const payload = JSON.parse(rawData);
           if (payload.group_id === selectedGroupId) {
             const feed = document.getElementById('view-feed');
             feed.prepend(createMessageCard(payload));
             loadStats();
           }
         } catch (err) { console.error(err); }
-      });
-
-      sseSource.addEventListener('alert.triggered', e => {
+      } else if (eventType === 'alert.triggered') {
         try {
-          const alert = JSON.parse(e.data);
+          const alert = JSON.parse(rawData);
           document.getElementById('banner-alert-title').innerText = alert.title || 'Critical Alert';
           document.getElementById('banner-alert-desc').innerText = alert.description || '';
           document.getElementById('live-alert-banner').classList.remove('hidden');
           loadAlerts();
           loadStats();
         } catch (err) { console.error(err); }
-      });
+      } else if (eventType === 'task.created' || eventType === 'task.updated' || eventType === 'task.deleted') {
+        loadTasks();
+        loadStats();
+      }
+    }
 
-      sseSource.addEventListener('task.created', () => { loadTasks(); loadStats(); });
-      sseSource.addEventListener('task.updated', () => { loadTasks(); loadStats(); });
-      sseSource.addEventListener('task.deleted', () => { loadTasks(); loadStats(); });
+    async function connectSSE() {
+      if (sseReconnectTimer) {
+        clearTimeout(sseReconnectTimer);
+        sseReconnectTimer = null;
+      }
+      if (sseAbortController) sseAbortController.abort();
 
-      sseSource.onerror = () => {
+      const controller = new AbortController();
+      sseAbortController = controller;
+      const dot = document.getElementById('sse-dot');
+      const text = document.getElementById('sse-text');
+
+      try {
+        const headers = { 'Accept': 'text/event-stream' };
+        if (apiKey) headers['X-API-Key'] = apiKey;
+
+        const res = await fetch(`${API_BASE}/api/v1/dashboard/stream`, {
+          headers,
+          signal: controller.signal
+        });
+
+        if (res.status === 401 || res.status === 403) {
+          dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+          text.innerText = 'Auth Required (Set X-API-Key)';
+          return;
+        }
+        if (!res.ok || !res.body) {
+          throw new Error(`Stream failed (${res.status})`);
+        }
+
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+        text.innerText = 'Live Stream Connected';
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+
+          let boundary = buffer.indexOf('\n\n');
+          while (boundary !== -1) {
+            const rawFrame = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            boundary = buffer.indexOf('\n\n');
+
+            let eventType = 'message';
+            const dataLines = [];
+            for (const line of rawFrame.split('\n')) {
+              if (!line || line.startsWith(':')) continue;
+              if (line.startsWith('event:')) eventType = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+            }
+            if (dataLines.length > 0) {
+              handleSseEvent(eventType, dataLines.join('\n'));
+            }
+          }
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        console.error('SSE connection error:', err);
+      }
+
+      if (!controller.signal.aborted) {
         dot.className = 'w-2 h-2 rounded-full bg-red-400 animate-pulse';
         text.innerText = 'Reconnecting...';
-      };
+        sseReconnectTimer = setTimeout(connectSSE, 3000);
+      }
     }
 
     // Utility: HTML Escaping

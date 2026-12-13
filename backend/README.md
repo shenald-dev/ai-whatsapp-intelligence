@@ -1,4 +1,4 @@
-  <img src="./assets/logo.png" alt="AI WhatsApp Intelligence Logo" width="200" style="border-radius: 20px" />
+  <img src="../assets/logo.png" alt="AI WhatsApp Intelligence Logo" width="200" style="border-radius: 20px" />
 
   **A fully automated, real-time intelligence hub for your WhatsApp groups.**
   *Extract decisions, track sentiment, surface tasks, and generate insights autonomously using LangChain and LLMs.*
@@ -123,7 +123,7 @@ npm run dev
 *(The glassmorphic intelligence dashboard running locally)*
 
 <div align="center">
-  <img src="./assets/dashboard_preview.png" alt="Dashboard Preview" />
+  <img src="../assets/dashboard_preview.png" alt="Dashboard Preview" />
 </div>
 
 ---

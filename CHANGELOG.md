@@ -13,6 +13,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Fixed
+- Add `unzipper` (`^0.12.5`) override in `collector/package.json` to resolve high-severity Zip Slip advisory (`GHSA-2756-j7rr-9464`) and update `filelock` (`4.2.9` -> `4.5.2`) in `backend/poetry.lock`.
+- Replace unauthenticated `EventSource` in `frontend/index.html` with an authenticated `fetch` SSE stream reader sending `X-API-Key` and reconnecting on key updates.
+- Fix broken relative `./assets/*` image paths in `backend/README.md` to `../assets/*`.
 - Fix ChromaDB multi-filter `where` clause wrapping (`$and`) and `None` metadata/document normalization in `backend/app/db/chroma.py`.
 - Prevent duplicate `Alert` creation in `backend/app/workers/tasks.py` when an alert was already recorded during `/api/v1/ingest`.
 - Populate `tasks_pending`, `tasks_completed`, and `active_alerts` in `get_group_stats`, invalidate group caches on mutations, honor `time_window_hours` in `/ask`, escape `ILIKE` wildcards in fallback search, and bound remaining Pydantic schema string fields.
